@@ -1,30 +1,16 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-
-import 'package:lifeos/main.dart';
+import 'package:lifeos/core/capture_parser.dart';
+import 'package:lifeos/core/recurrence.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  test('a monthly date on the 31st uses short months, then returns', () {
+    final rule = Rule(freq: Freq.monthly, start: DateTime(2027, 1, 31));
+    expect(rule.nextAfter(DateTime(2027, 1, 31)), DateTime(2027, 2, 28));
+    expect(rule.nextAfter(DateTime(2027, 2, 28)), DateTime(2027, 3, 31));
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('quick capture reads money someone owes', () {
+    final c = parseCapture('Rahul owes me 2000 for hotel by 30 Dec', DateTime(2026, 12, 27));
+    expect((c.type, c.person, c.amount, c.day, c.title), (CaptureType.receive, 'Rahul', 200000, DateTime(2026, 12, 30), 'Hotel'));
   });
 }

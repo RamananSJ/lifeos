@@ -1,12 +1,12 @@
 {
-    "name": "lifeos",
-    "short_name": "lifeos",
+    "name": "LifeOS",
+    "short_name": "LifeOS",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F7F8FA",
+    "theme_color": "#2F5D62",
+    "description": "Tasks, money, notes and dates in one place.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
