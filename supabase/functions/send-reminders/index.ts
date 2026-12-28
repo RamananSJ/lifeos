@@ -90,13 +90,17 @@ async function sendSummaries() {
       .eq("user_id", p.user_id).or(`last_summary_on.is.null,last_summary_on.lt.${now.date}`).select("user_id");
     if (!claimed?.length) continue;
 
-    const [tasks, money] = await Promise.all([
+    const next3 = [0, 1, 2].map((n) => new Date(Date.parse(now.date) + n * 86400000).toISOString().slice(0, 10));
+    const [tasks, money, meals] = await Promise.all([
       db.from("tasks").select("due_on").eq("user_id", p.user_id).is("deleted_at", null)
         .in("status", ["not_started", "in_progress"]).lte("due_on", now.date),
       db.from("commitments").select("id, amount, due_on, payments(amount, reversed_at, deleted_at)")
         .eq("user_id", p.user_id).eq("direction", "pay").is("deleted_at", null).is("closed_as", null)
         .lte("due_on", now.date),
+      db.from("meal_plans").select("on_date").eq("user_id", p.user_id).is("deleted_at", null).in("on_date", next3),
     ]);
+    // Null when the query fails, so an error is not reported as unplanned meals.
+    const unplanned = meals.data ? next3.filter((d) => !meals.data.some((m) => m.on_date === d)).length : 0;
     const today = (tasks.data ?? []).filter((t) => t.due_on === now.date).length;
     const overdue = (tasks.data ?? []).length - today;
     const unpaid = (money.data ?? []).filter((c) =>
@@ -107,6 +111,7 @@ async function sendSummaries() {
       count(today, "task today", "tasks today"),
       count(overdue, "overdue task", "overdue tasks"),
       count(unpaid, "payment due", "payments due"),
+      count(unplanned, "day of meals to plan", "days of meals to plan"),
     ].filter(Boolean).join(", ");
     if (body && await push(p.user_id, { title: "Good morning", body, type: "today", id: null, at: new Date().toISOString() })) sent++;
   }

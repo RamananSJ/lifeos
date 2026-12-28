@@ -3,7 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../app/shell.dart';
+import '../app/shell.dart' show NotFound;
 import '../app/theme.dart';
 import '../core/db.dart';
 import '../core/format.dart';
@@ -110,7 +110,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
             icon: Icon(_agenda ? Icons.calendar_view_month : Icons.view_agenda_outlined), tooltip: _agenda ? 'Month view' : 'Agenda view',
             onPressed: () => setState(() => _agenda = !_agenda),
           ),
-          ...commonActions(context, ref),
+          const SizedBox(width: 8),
         ],
       ),
       body: PageBody(children: [

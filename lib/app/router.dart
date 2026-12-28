@@ -6,14 +6,21 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../features/auth.dart';
+import '../features/budget.dart';
 import '../features/calendar.dart';
 import '../features/capture.dart';
+import '../features/diary.dart';
+import '../features/growth.dart';
+import '../features/life.dart';
+import '../features/meals.dart';
 import '../features/money.dart';
 import '../features/notes.dart';
 import '../features/open_action.dart';
+import '../features/outings.dart';
 import '../features/people.dart';
 import '../features/search.dart';
 import '../features/settings.dart';
+import '../features/subscriptions.dart';
 import '../features/tasks.dart';
 import '../features/today.dart';
 import 'shell.dart';
@@ -61,7 +68,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           tab('/tasks', const TasksPage()),
           tab('/money', const MoneyPage()),
           tab('/notes', const NotesPage()),
-          tab('/calendar', const CalendarPage()),
+          tab('/life', const LifePage()),
         ],
       ),
       editor(Kind.task, (id, start) => TaskEditor(id: id, start: start)),
@@ -69,6 +76,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       editor(Kind.payment, (id, start) => ExpenseEditor(id: id, start: start)),
       editor(Kind.note, (id, start) => NoteEditor(id: id, start: start)),
       editor(Kind.date, (id, start) => DateEditor(id: id, start: start)),
+      editor(Kind.outing, (id, start) => OutingEditor(id: id, start: start)),
+      page('/calendar', (_) => const CalendarPage()),
+      page('/plan', (_) => const BudgetPage()),
+      page('/subscriptions', (_) => const SubscriptionsPage()),
+      page('/outings', (_) => const OutingsPage()),
+      page('/meals', (_) => const MealsPage()),
+      page('/study', (_) => const StudyPage()),
+      page('/habits', (_) => const HabitsPage()),
+      page('/review', (_) => const ReviewPage()),
+      page('/diary', (s) => DiaryPage(section: s.uri.queryParameters['section'] ?? 'gratitude')),
       page('/person/:id', (s) => PersonPage(s.pathParameters['id']!)),
       page('/people', (_) => const PeoplePage()),
       page('/inbox', (_) => const InboxPage()),

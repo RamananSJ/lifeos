@@ -69,9 +69,19 @@ After that, turn off new sign-ups in Supabase's authentication settings, so nobo
 
 If the test does not arrive within two minutes, check the function's logs in Supabase.
 
+## Updating to version 2
+
+Do these in order. The new app needs the new tables.
+
+1. In LifeOS, make a backup from **Settings > Backup and export**.
+2. Paste all of [`supabase/schema.sql`](../supabase/schema.sql) into the Supabase **SQL Editor** and run it. It adds what is missing and deletes nothing.
+3. Push the code to `main` to deploy it.
+4. If you use reminders, paste [`index.ts`](../supabase/functions/send-reminders/index.ts) into the `send-reminders` function again and deploy it.
+
 ## Good to know
 
 - LifeOS needs an internet connection.
 - Supabase can pause a free project after about a week without activity. You can resume it from the dashboard.
 - Free projects may not include downloadable backups. Use **Settings > Backup and export** regularly.
+- The diary is encrypted with its own passphrase, which cannot be recovered. Back up the passphrase somewhere safe.
 - Locked notes are hidden behind your password in the app. They are not separately encrypted in the database.

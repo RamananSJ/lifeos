@@ -11,6 +11,7 @@ enum Kind {
   note('notes', 'Note'),
   date('important_dates', 'Date'),
   person('people', 'Person'),
+  outing('outings', 'Outing'),
   inbox('inbox_items', 'Inbox item');
 
   const Kind(this.table, this.label);
@@ -41,6 +42,9 @@ extension type Category(Json j) implements Rec {
   int get sort => j['sort'] as int? ?? 0;
   bool get archived => j['archived'] == true;
   bool get countsSpending => j['counts_spending'] != false;
+
+  /// Planned spending for a month, or null when not planned.
+  int? get budget => j['budget'] as int?;
 }
 
 extension type Person(Json j) implements Rec {
@@ -98,9 +102,12 @@ extension type Commitment(Json j) implements Rec {
   String? get closedAs => j['closed_as'] as String?;
   bool get countsSpending => j['counts_spending'] != false;
   DateTime? get occurrence => parseDay(j['occurrence_on']);
+  String? get outingId => j['outing_id'] as String?;
 }
 
 extension type Payment(Json j) implements Rec {
+  String? get outingId => j['outing_id'] as String?;
+  List<Json> get parts => maps('parts');
   String? get commitmentId => j['commitment_id'] as String?;
   String get title => text('title');
   int get amount => j['amount'] as int? ?? 0;
@@ -168,4 +175,58 @@ extension type ImportantDate(Json j) implements Rec {
       _ => null,
     };
   }
+}
+
+extension type Subscription(Json j) implements Rec {
+  String get name => text('name');
+  int get amount => j['amount'] as int;
+
+  /// Months between payments.
+  int get months => j['months'] as int? ?? 1;
+  bool get active => j['active'] == true;
+}
+
+extension type Outing(Json j) implements Rec {
+  String get title => text('title');
+  DateTime get on => parseDay(j['on_date'])!;
+  List<String> get personIds => strings('person_ids');
+  List<Json> get expenses => maps('expenses');
+  int get total => expenses.fold(0, (s, e) => s + (e['amount'] as int));
+}
+
+const mealNames = {'breakfast': 'Breakfast', 'lunch': 'Lunch', 'dinner': 'Dinner'};
+
+extension type Dish(Json j) implements Rec {
+  String get name => text('name');
+  List<String> get meals => strings('meals');
+  List<Json> get ingredients => maps('ingredients');
+}
+
+extension type Meal(Json j) implements Rec {
+  DateTime get on => parseDay(j['on_date'])!;
+  String get meal => text('meal');
+  String get eating => text('eating');
+  String? get dishId => j['dish_id'] as String?;
+  int get servings => j['servings'] as int? ?? 1;
+  List<String> get bought => strings('bought');
+}
+
+extension type StudyWeek(Json j) implements Rec {
+  DateTime get on => parseDay(j['week_on'])!;
+  bool get suggested => j['suggested'] == true;
+  List<Json> get topics => maps('topics');
+}
+
+extension type Habit(Json j) implements Rec {
+  String get name => text('name');
+  int get target => j['target'] as int? ?? 1;
+  String get unit => text('unit');
+}
+
+extension type Book(Json j) implements Rec {
+  String get title => text('title');
+  String get author => text('author');
+  int? get pages => j['pages'] as int?;
+  int get page => j['page'] as int? ?? 0;
+  bool get finished => j['finished_on'] != null;
 }

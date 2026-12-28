@@ -68,6 +68,7 @@ class SettingsPage extends ConsumerWidget {
               // This device should not keep showing reminders for a logged-out account.
               final endpoint = await Platform.unsubscribe();
               if (endpoint.isNotEmpty) await store.removeDevice(endpoint);
+              Platform.diaryLock();
               await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
             }),
           ),

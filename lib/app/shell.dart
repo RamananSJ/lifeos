@@ -11,7 +11,7 @@ const _tabs = [
   (Icons.check_circle_outline, Icons.check_circle, 'Tasks'),
   (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Money'),
   (Icons.sticky_note_2_outlined, Icons.sticky_note_2, 'Notes'),
-  (Icons.calendar_month_outlined, Icons.calendar_month, 'Calendar'),
+  (Icons.spa_outlined, Icons.spa, 'Life'),
 ];
 
 /// Bottom tabs on phones, a side rail on wide screens, and quick capture on both.
@@ -71,6 +71,7 @@ List<Widget> commonActions(BuildContext context, WidgetRef ref) {
   final inbox = ref.watch(dbProvider.select((d) => d.inbox.length));
   return [
     IconButton(icon: const Icon(Icons.search), tooltip: 'Search', onPressed: () => context.push('/search')),
+    IconButton(icon: const Icon(Icons.calendar_month_outlined), tooltip: 'Calendar', onPressed: () => context.push('/calendar')),
     IconButton(
       tooltip: 'Inbox', onPressed: () => context.push('/inbox'),
       icon: Badge(isLabelVisible: inbox > 0, label: Text('$inbox'), child: const Icon(Icons.inbox_outlined)),

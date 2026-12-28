@@ -14,10 +14,47 @@
   const keyFor = async (password, salt, usage) => {
     const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' }, raw,
-      { name: 'AES-GCM', length: 256 }, false, [usage]);
+      { name: 'AES-GCM', length: 256 }, false, usage);
+  };
+
+  // The diary key lives only in this page's memory, so reloading or locking forgets it.
+  let diary = null;
+  const openEntry = async (key, box) => {
+    const [, iv, data] = box.split('.');
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, bytes(data)));
   };
 
   window.lifeos = {
+    // An entry is "salt.iv.data". With a sample entry, the passphrase must open it; without one, it is new.
+    async diaryUnlock(passphrase, sample) {
+      const salt = sample ? sample.split('.')[0] : base64(crypto.getRandomValues(new Uint8Array(16)));
+      const key = await keyFor(passphrase, bytes(salt), ['encrypt', 'decrypt']);
+      if (sample) {
+        try { await openEntry(key, sample); } catch (_) { return false; }
+      }
+      diary = { salt, key };
+      return true;
+    },
+    diaryOpen: () => diary !== null,
+    diaryLock() { diary = null; },
+    async diaryEncrypt(text) {
+      if (!diary) throw new Error('Unlock your diary first.');
+      const { salt, key } = diary;
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text));
+      return [salt, base64(iv), base64(data)].join('.');
+    },
+    async diaryDecrypt(box) {
+      if (!diary) throw new Error('Unlock your diary first.');
+      return openEntry(diary.key, box);
+    },
+    async copy(text) { await navigator.clipboard.writeText(text); },
+    // Opens the GPay app. There is no link that can fill in a group split.
+    openGPay() {
+      location.href = /android/i.test(navigator.userAgent)
+        ? 'intent://upi/#Intent;scheme=tez;package=com.google.android.apps.nbu.paisa.user;end'
+        : 'gpay://';
+    },
     // unsupported | denied | off | on
     async pushStatus() {
       if (!supported()) return 'unsupported';
@@ -73,7 +110,7 @@
     async encrypt(text, password) {
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyFor(password, salt, 'encrypt'),
+      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyFor(password, salt, ['encrypt']),
         new TextEncoder().encode(text));
       return JSON.stringify({ app: 'lifeos', version: 1, salt: base64(salt), iv: base64(iv), data: base64(data) });
     },
@@ -81,7 +118,7 @@
       const box = JSON.parse(file);
       if (box.app !== 'lifeos' || box.version !== 1) throw new Error('This is not a LifeOS backup.');
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv) },
-        await keyFor(password, bytes(box.salt), 'decrypt'), bytes(box.data));
+        await keyFor(password, bytes(box.salt), ['decrypt']), bytes(box.data));
       return new TextDecoder().decode(plain);
     },
   };

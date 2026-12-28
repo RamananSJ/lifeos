@@ -246,6 +246,14 @@ class _MoneyPageState extends ConsumerState<MoneyPage> {
           padding: const EdgeInsets.only(top: 8),
           child: Text('This month includes overdue and undated amounts.', style: Theme.of(context).textTheme.bodySmall),
         ),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (icon, label, path) in const [
+            (Icons.donut_large, 'Monthly plan', '/plan'), (Icons.subscriptions_outlined, 'Subscriptions', '/subscriptions'),
+            (Icons.groups_outlined, 'Outings', '/outings'),
+          ])
+            ActionChip(avatar: Icon(icon, size: 18), label: Text(label), onPressed: () => context.push(path)),
+        ]),
         const SizedBox(height: 16),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -609,6 +617,11 @@ class ExpenseEditor extends ConsumerStatefulWidget {
 class _ExpenseEditorState extends ConsumerState<ExpenseEditor> {
   late Json _row;
   late final TextEditingController _title, _amount, _note;
+
+  /// One amount for each part of a trip. Empty for an ordinary expense.
+  late final List<TextEditingController> _legs;
+
+  List<Json> get _parts => [for (final (i, p) in Payment(_row).parts.indexed) {...p, 'a': _legs[i].text.trim().isEmpty ? 0 : parseMoney(_legs[i].text) ?? -1}];
   bool _missing = false;
   late bool _dirty = widget.id == null && widget.start.isNotEmpty;
 
@@ -617,6 +630,10 @@ class _ExpenseEditorState extends ConsumerState<ExpenseEditor> {
     super.initState();
     final found = widget.id == null ? null : ref.read(dbProvider).row('payments', widget.id);
     _missing = widget.id != null && (found == null || found['deleted_at'] != null || found['commitment_id'] != null);
+    // An outing's expense is worked out from the outing, so it is edited there.
+    if (found?['outing_id'] case final String outing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? context.replace('/outing/$outing') : null);
+    }
     _row = {'paid_on': isoDay(DateTime.now()), ...?found, if (found == null) ...widget.start};
     // A single expense does not repeat.
     _row.remove('_rule');
@@ -624,6 +641,7 @@ class _ExpenseEditorState extends ConsumerState<ExpenseEditor> {
     _title = TextEditingController(text: _row['title'] as String?);
     _amount = TextEditingController(text: amount == null ? '' : plainMoney(amount));
     _note = TextEditingController(text: _row['note'] as String?);
+    _legs = [for (final p in Payment(_row).parts) TextEditingController(text: p['a'] == 0 ? '' : plainMoney(p['a'] as int))];
   }
 
   void _set(String k, Object? v) => setState(() {
@@ -632,14 +650,15 @@ class _ExpenseEditorState extends ConsumerState<ExpenseEditor> {
   });
 
   Future<bool> _save() async {
-    final amount = parseMoney(_amount.text);
+    final parts = _parts;
+    final amount = parts.isEmpty ? parseMoney(_amount.text) : parts.any((p) => p['a'] == -1) ? null : parts.fold<int>(0, (s, p) => s + (p['a'] as int));
     if (amount == null || amount == 0) {
       toast('Enter an amount, such as 250 or 99.50.');
       return false;
     }
     final store = ref.read(storeProvider.notifier), inbox = _row.remove('_inbox') as String?;
     return attempt(() async {
-      await store.save(Kind.payment, {..._row, 'title': _title.text.trim(), 'amount': amount, 'note': _note.text.trim()});
+      await store.save(Kind.payment, {..._row, 'title': _title.text.trim(), 'amount': amount, 'note': _note.text.trim(), 'parts': parts.isEmpty ? null : parts});
       if (inbox != null) await store.trash(Kind.inbox, inbox);
     }, done: 'Expense saved');
   }
@@ -651,7 +670,24 @@ class _ExpenseEditorState extends ConsumerState<ExpenseEditor> {
     return EditorScaffold(
       title: widget.id == null ? 'New expense' : 'Expense', dirty: _dirty, onSave: _save,
       children: [
-        TextField(
+        if (_legs.length == 3)
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final mode in ['Train', 'Flight', 'Bus'])
+              ChoiceChip(
+                label: Text(mode), selected: p.parts[1]['t'] == mode,
+                onSelected: (_) => _set('parts', [for (final (i, x) in p.parts.indexed) i == 1 ? {...x, 't': mode} : x]),
+              ),
+          ]),
+        for (final (i, x) in p.parts.indexed)
+          TextField(
+            controller: _legs[i], keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() => _dirty = true),
+            decoration: InputDecoration(
+              labelText: '${x['t']}', prefixText: currencies[db.currency], helperText: i == 1 ? 'Ticket' : 'Auto, metro, cab or bus',
+            ),
+          ),
+        if (_legs.isNotEmpty)
+          Text('Total ${db.money(_parts.fold<int>(0, (s, x) => s + ((x['a'] as int) < 0 ? 0 : x['a'] as int)))}', style: Theme.of(context).textTheme.titleMedium),
+        if (_legs.isEmpty) TextField(
           controller: _amount, autofocus: widget.id == null, keyboardType: const TextInputType.numberWithOptions(decimal: true),
           onChanged: (_) => setState(() => _dirty = true),
           decoration: InputDecoration(labelText: 'Amount', prefixText: currencies[db.currency]),

@@ -11,6 +11,7 @@ import '../core/store.dart';
 import '../shared/widgets.dart';
 import 'calendar.dart';
 import 'capture.dart';
+import 'growth.dart';
 import 'money.dart';
 import 'notes.dart';
 import 'tasks.dart';
@@ -105,6 +106,7 @@ class TodayPage extends ConsumerWidget {
               onMore: due.length + events.length > 5 ? () => context.go('/tasks') : null,
               children: [...[for (final d in events) DateTile(d, today), for (final t in due) TaskTile(t)].take(5)],
             ),
+          RoutineSection(open: (path) => context.push(path)),
           if (hasMoney)
             Section(
               'Money', onMore: () => context.go('/money'),
@@ -121,7 +123,7 @@ class TodayPage extends ConsumerWidget {
             ),
           if (coming.isNotEmpty)
             Section(
-              'Coming up', count: coming.length, onMore: coming.length > 3 ? () => context.go('/calendar') : null,
+              'Coming up', count: coming.length, onMore: coming.length > 3 ? () => context.push('/calendar') : null,
               children: [for (final (d, n) in coming.take(3)) DateTile(d, n)],
             ),
           if (notes.isNotEmpty)

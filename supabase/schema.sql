@@ -1,4 +1,4 @@
--- LifeOS database. Paste into Supabase > SQL Editor and run once.
+-- LifeOS database. Paste into Supabase > SQL Editor and run. Run it again after an update.
 -- Safe to run again: it creates only what is missing and deletes no data.
 
 create or replace function public.touch_updated_at() returns trigger
@@ -219,12 +219,149 @@ create table if not exists public.push_subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- Version 2
+
+alter table public.series add column if not exists generated_to date;
+alter table public.profiles add column if not exists plan_version int not null default 0;
+alter table public.categories add column if not exists budget bigint check (budget >= 0);
+
+create table if not exists public.subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  amount bigint not null check (amount > 0),
+  months int not null default 1 check (months between 1 and 12),
+  active boolean not null default false,
+  series_id uuid references public.series on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+-- expenses: [{t: title, amount: paise, by: who paid, for: [who shared]}], where a person is an id or "me".
+create table if not exists public.outings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  title text not null check (length(trim(title)) > 0),
+  on_date date not null,
+  person_ids uuid[] not null default '{}',
+  expenses jsonb not null default '[]',
+  notes text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+alter table public.commitments add column if not exists outing_id uuid references public.outings on delete set null;
+alter table public.payments add column if not exists outing_id uuid references public.outings on delete set null;
+-- Parts of one expense, such as the legs of a trip: [{t: title, a: paise}].
+alter table public.payments add column if not exists parts jsonb;
+
+-- ingredients: [{n: name, q: quantity for one person, u: unit}]
+create table if not exists public.dishes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  meals text[] not null default '{}',
+  ingredients jsonb not null default '[]',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+-- One dish for one meal. "bought" lists the ingredients already ticked off for it.
+create table if not exists public.meal_plans (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  on_date date not null,
+  meal text not null check (meal in ('breakfast', 'lunch', 'dinner')),
+  eating text not null default 'cook' check (eating in ('cook', 'out', 'skip')),
+  dish_id uuid references public.dishes on delete cascade,
+  servings int not null default 1 check (servings between 1 and 20),
+  bought text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create table if not exists public.grocery_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  bought boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+-- Gratitude, mood and journal for one day, encrypted in the browser.
+create table if not exists public.diary (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  on_date date not null,
+  data text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  unique (user_id, on_date)
+);
+
+-- topics: [{t: title, k: track, w: weekday 1-7 or null, d: done}]
+create table if not exists public.study_weeks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  week_on date not null,
+  suggested boolean not null default false,
+  topics jsonb not null default '[]',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  unique (user_id, week_on)
+);
+
+create table if not exists public.habits (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  target int not null default 1 check (target > 0),
+  unit text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create table if not exists public.habit_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  habit_id uuid not null references public.habits on delete cascade,
+  on_date date not null,
+  amount int not null default 0 check (amount >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  unique (habit_id, on_date)
+);
+
+create table if not exists public.books (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  title text not null check (length(trim(title)) > 0),
+  author text not null default '',
+  pages int check (pages > 0),
+  page int not null default 0 check (page >= 0),
+  finished_on date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
 -- Every table: only the signed-in owner can read or change a row.
 do $$
 declare t text;
 begin
   foreach t in array array['profiles','categories','people','series','tasks','commitments','payments',
-      'notes','important_dates','inbox_items','links','reminder_queue','push_subscriptions'] loop
+      'notes','important_dates','inbox_items','links','reminder_queue','push_subscriptions',
+      'subscriptions','outings','dishes','meal_plans','grocery_items','diary','study_weeks','habits','habit_logs','books'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists owner_all on public.%I', t);
     execute format('create policy owner_all on public.%I for all to authenticated
@@ -246,8 +383,9 @@ language plpgsql security invoker set search_path = '' as $$
 declare t text;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
-  foreach t in array array['reminder_queue','links','inbox_items','important_dates','notes','payments',
-      'commitments','tasks','series','people','categories'] loop
+  foreach t in array array['habit_logs','habits','books','study_weeks','diary','grocery_items','meal_plans','dishes',
+      'subscriptions','reminder_queue','links','inbox_items','important_dates','notes','payments',
+      'commitments','outings','tasks','series','people','categories'] loop
     execute format('delete from public.%I where user_id = auth.uid()', t);
   end loop;
 end $$;
@@ -260,8 +398,9 @@ begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
   if jsonb_typeof(data) is distinct from 'object' then raise exception 'Not a LifeOS backup'; end if;
   perform public.delete_all_data();
-  foreach t in array array['categories','people','series','tasks','commitments','payments','notes',
-      'important_dates','inbox_items','links'] loop
+  foreach t in array array['categories','people','series','tasks','outings','commitments','payments','notes',
+      'important_dates','inbox_items','links','subscriptions','dishes','meal_plans','grocery_items','diary',
+      'study_weeks','habits','habit_logs','books'] loop
     execute format(
       'insert into public.%1$I select r.* from jsonb_array_elements(coalesce($1, ''[]''::jsonb)) e,
          lateral jsonb_populate_record(null::public.%1$I, e || jsonb_build_object(''user_id'', auth.uid())) r', t)

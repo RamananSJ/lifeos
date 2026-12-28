@@ -12,6 +12,7 @@ import 'models.dart';
 import 'platform.dart';
 import 'recurrence.dart';
 import 'reminders.dart';
+import 'split.dart';
 
 SupabaseClient get _api => Supabase.instance.client;
 
@@ -53,7 +54,9 @@ String newId() {
 
 String friendlyError(Object e) => switch (e) {
   AuthException(:final message) => message,
-  PostgrestException(code: '42P01' || 'PGRST205') => 'The database is not set up yet. Run supabase/schema.sql in Supabase.',
+  PostgrestException(code: '42P01' || '42703' || 'PGRST204' || 'PGRST205') =>
+    'The database needs an update. Run supabase/schema.sql in the Supabase SQL Editor, then try again.',
+  PostgrestException(code: '23505') => 'This was already added on another device. Reload LifeOS to see it.',
   PostgrestException(code: 'PGRST301' || 'PGRST303') => 'Your session has expired. Please log in again.',
   PostgrestException(:final message) => 'The change was not saved: $message',
   _ when '$e'.contains('ClientException') || '$e'.contains('Failed to fetch') =>
@@ -63,11 +66,13 @@ String friendlyError(Object e) => switch (e) {
 
 const _tables = [
   'categories', 'people', 'series', 'tasks', 'commitments', 'payments', 'notes', 'important_dates', 'inbox_items', 'links',
+  'subscriptions', 'outings', 'dishes', 'meal_plans', 'grocery_items', 'diary', 'study_weeks', 'habits', 'habit_logs', 'books',
 ];
 
 const _defaultCategories = {
   'task': ['Work', 'Personal', 'Learning', 'Finance', 'Social', 'Health and fitness'],
-  'money': ['Rent', 'Bills', 'Subscriptions', 'Groceries', 'Food', 'Travel', 'Shopping', 'Health', 'Credit card bill', 'Loan or EMI', 'Other'],
+  'money': ['Rent', 'Bills', 'Subscriptions', 'Groceries', 'Food', 'Travel', 'Shopping', 'Health', 'Credit card bill', 'Loan or EMI', 'Other',
+    'Water', 'Electricity', 'Outings', 'Clothes', 'Office cafeteria', 'Rapido', 'Petrol', 'Travel to Chennai'],
   'note': ['Ideas', 'Personal', 'Work', 'Shopping', 'Travel', 'Journal'],
 };
 
@@ -94,10 +99,10 @@ class Store extends AsyncNotifier<Db> {
 
   Future<Db> _load() async {
     var profile = await _api.from('profiles').select().maybeSingle();
-    if (profile == null) {
-      profile = await _api.from('profiles').upsert({'user_id': _api.auth.currentUser!.id, 'timezone': Platform.timezone})
-          .select().single();
+    profile ??= await _api.from('profiles').upsert({'user_id': _api.auth.currentUser!.id, 'timezone': Platform.timezone}).select().single();
+    if ((profile['plan_version'] as int? ?? 0) < 1) {
       await _seedCategories();
+      profile = await _api.from('profiles').update({'plan_version': 1}).eq('user_id', profile['user_id'] as String).select().single();
     }
     await _purgeTrash();
     final loaded = await Future.wait([for (final t in _tables) _all(t)]);
@@ -120,14 +125,19 @@ class Store extends AsyncNotifier<Db> {
     }
   }
 
+  /// Adds the standard categories that are missing. Existing ones are left alone.
   Future<void> _seedCategories() async {
-    if ((await _api.from('categories').select('id').limit(1)).isNotEmpty) return;
+    final have = {for (final r in await _api.from('categories').select('kind, name')) '${r['kind']} ${r['name']}'.toLowerCase()};
     var color = 0;
-    await _api.from('categories').insert([
+    final rows = [
       for (final MapEntry(key: kind, value: names) in _defaultCategories.entries)
         for (final (i, name) in names.indexed)
-          {'kind': kind, 'name': name, 'sort': i, 'color': color++ % 8, 'counts_spending': !_notSpending.contains(name)},
-    ]);
+          {
+            'kind': kind, 'name': name, 'sort': i, 'color': color++ % 8, 'counts_spending': !_notSpending.contains(name),
+            'budget': name == 'Petrol' ? 100000 : null,
+          },
+    ].where((r) => !have.contains('${r['kind']} ${r['name']}'.toLowerCase())).toList();
+    if (rows.isNotEmpty) await _api.from('categories').insert(rows);
   }
 
   /// Trash is kept for 30 days, as are records of sent reminders.
@@ -166,8 +176,14 @@ class Store extends AsyncNotifier<Db> {
   Future<String> save(Kind kind, Json row) async {
     final id = await put(kind.table, row);
     await syncReminders(kind, id);
+    if (kind == Kind.outing) await _syncOuting(id);
     return id;
   }
+
+  /// Removes a record that has no trash page. Reversed by [unhide].
+  Future<void> hide(String table, String id) =>
+      put(table, {'id': id, 'deleted_at': DateTime.now().toUtc().toIso8601String()});
+  Future<void> unhide(String table, String id) => put(table, {'id': id, 'deleted_at': null});
 
   Future<void> syncReminders(Kind kind, String id) async {
     if (kind != Kind.task && kind != Kind.commitment && kind != Kind.date) return;
@@ -406,6 +422,112 @@ class Store extends AsyncNotifier<Db> {
     if (p.commitmentId case final id?) await syncReminders(Kind.commitment, id);
   }
 
+  // Subscriptions
+
+  /// Starts a subscription's payments in Money, with the first one on [from].
+  Future<void> startSubscription(Subscription s, DateTime from) async {
+    final id = await saveRepeating(Kind.commitment, {
+      'direction': 'pay', 'title': s.name, 'amount': s.amount, 'due_on': isoDay(from), 'counts_spending': true,
+      'category_id': _db.moneyCategory('Subscriptions')?.id, 'reminders': [ReminderSpec.days(2)],
+    }, Rule(freq: Freq.monthly, start: from, interval: s.months));
+    await put('subscriptions', {...s.j, 'active': true, 'series_id': _db.row('commitments', id)!['series_id']});
+  }
+
+  /// Stops a subscription and removes its unpaid payments from today on. Paid and overdue ones stay.
+  Future<void> stopSubscription(Subscription s) async {
+    if (s.seriesId case final series?) {
+      await endSeries(series);
+      final today = dateOnly(DateTime.now());
+      for (final c in _db.commitments.where((c) => c.seriesId == series).toList()) {
+        if (_db.isOpen(c) && _db.paid(c) == 0 && !(c.due?.isBefore(today) ?? true)) await trash(Kind.commitment, c.id);
+      }
+    }
+    await put('subscriptions', {...s.j, 'active': false});
+  }
+
+  // Outings
+
+  /// Who still owes whom, after payments already recorded in Money.
+  List<Transfer> outingTransfers(String id, List<Json> expenses) => _outingTransfers(_db, id, expenses);
+
+  static List<Transfer> _outingTransfers(Db db, String id, List<Json> expenses) {
+    final nets = netsOf(expenses);
+    void add(String who, int v) => nets[who] = (nets[who] ?? 0) + v;
+    for (final c in db.commitments.where((c) => c.outingId == id && c.personId != null)) {
+      final paid = c.isPay ? -db.paid(c) : db.paid(c);
+      add(me, -paid);
+      add(c.personId!, paid);
+    }
+    return settle(nets);
+  }
+
+  /// Keeps Money in step with an outing: one expense for your share, and one record per person you settle with.
+  Future<void> _syncOuting(String id) async {
+    final o = Outing(_db.row('outings', id)!);
+    final share = o.trashed ? 0 : sharesOf(o.expenses)[me] ?? 0;
+    final now = DateTime.now().toUtc().toIso8601String();
+
+    final mine = _db.tables['payments']!.values.where((r) => r['outing_id'] == id && r['commitment_id'] == null).firstOrNull;
+    if (share > 0) {
+      await put('payments', {
+        ...?mine, 'title': o.title, 'amount': share, 'paid_on': o.j['on_date'], 'outing_id': id, 'deleted_at': null,
+        'category_id': mine?['category_id'] ?? _db.moneyCategory('Outings')?.id,
+      });
+    } else if (mine != null && mine['deleted_at'] == null) {
+      await put('payments', {...mine, 'deleted_at': now});
+    }
+
+    final wanted = <(String, String), int>{
+      if (!o.trashed)
+        for (final t in _outingTransfers(_db, id, o.expenses))
+          if (t.to == me) (t.from, 'receive'): t.amount else if (t.from == me) (t.to, 'pay'): t.amount,
+    };
+    final existing = {
+      for (final r in _db.tables['commitments']!.values)
+        if (r['outing_id'] == id && r['person_id'] != null) (r['person_id'] as String, r['direction'] as String): r,
+    };
+    for (final key in {...wanted.keys, ...existing.keys}) {
+      final row = existing[key];
+      final amount = (wanted[key] ?? 0) + (row == null ? 0 : _db.paid(Commitment(row)));
+      if (amount > 0) {
+        if (row != null && row['deleted_at'] == null && row['amount'] == amount && row['title'] == o.title) continue;
+        // Your share is already counted as spending, so settling up is not.
+        await save(Kind.commitment, {
+          ...?row, 'direction': key.$2, 'person_id': key.$1, 'title': o.title, 'amount': amount,
+          'counts_spending': false, 'outing_id': id, 'deleted_at': null,
+        });
+      } else if (row != null && row['deleted_at'] == null) {
+        await trash(Kind.commitment, row['id'] as String);
+      }
+    }
+  }
+
+  // Diary, habits and reading
+
+  /// Replaces several rows in one request, so either all change or none do.
+  Future<void> putAll(String table, List<Json> rows) async {
+    if (rows.isEmpty) return;
+    var db = _db;
+    for (final r in await _api.from(table).upsert(rows).select()) {
+      db = db.withRow(table, r);
+    }
+    state = AsyncData(db);
+  }
+
+  Future<void> logHabit(Habit h, DateTime day, int amount) => put('habit_logs', {
+    ...?_db.habitLog(h.id, day), 'habit_id': h.id, 'on_date': isoDay(day), 'amount': amount < 0 ? 0 : amount,
+  });
+
+  /// Moves a book to [page] and adds the pages read to the reading habit.
+  Future<void> readTo(Book b, int page) async {
+    final done = b.pages != null && page >= b.pages!, today = dateOnly(DateTime.now());
+    await put('books', {...b.j, 'page': page, 'finished_on': done ? isoDay(today) : null});
+    final habit = _db.habits.where((h) => h.unit == 'pages').firstOrNull;
+    if (habit != null && page > b.page) {
+      await logHabit(habit, today, (_db.habitLog(habit.id, today)?['amount'] as int? ?? 0) + page - b.page);
+    }
+  }
+
   // People
 
   /// Moves everything linked to [from] over to [into] (or to nobody), then trashes [from].
@@ -418,6 +540,18 @@ class Store extends AsyncNotifier<Db> {
     for (final table in ['tasks', 'notes']) {
       for (final r in _db.tables[table]!.values.where((r) => Rec(r).strings('person_ids').contains(from)).toList()) {
         await put(table, {...r, 'person_ids': {for (final p in Rec(r).strings('person_ids')) if (p != from) p, ?into}.toList()});
+      }
+    }
+    if (into != null) {
+      for (final o in _db.outings.where((o) => o.personIds.contains(from)).toList()) {
+        await put('outings', {
+          ...o.j,
+          'person_ids': {for (final p in o.personIds) p == from ? into : p}.toList(),
+          'expenses': [
+            for (final e in o.expenses)
+              {...e, 'by': e['by'] == from ? into : e['by'], 'for': [for (final p in e['for'] as List) p == from ? into : p]},
+          ],
+        });
       }
     }
     for (final l in _db.links.where((l) => l.j['from_id'] == from || l.j['to_id'] == from).toList()) {
@@ -452,6 +586,8 @@ class Store extends AsyncNotifier<Db> {
   /// Replaces everything with a backup. The server does this in one step, so a failure changes nothing.
   Future<void> restoreAll(Json data) async {
     await _api.rpc<void>('restore_backup', params: {'data': data});
+    // A version 1 backup has no version 2 categories.
+    if (data['outings'] == null) await _seedCategories();
     await refresh();
     await syncAllReminders();
   }

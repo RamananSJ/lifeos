@@ -92,6 +92,17 @@ class _NotesPageState extends ConsumerState<NotesPage> {
             FilterChip(label: const Text('Archived'), selected: _archived, onSelected: (v) => setState(() => _archived = v)),
           ]),
         ),
+        Section('Diary', children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final (icon, label) in const [
+                (Icons.favorite_outline, 'Gratitude'), (Icons.sentiment_satisfied, 'Mood'), (Icons.auto_stories_outlined, 'Journal'),
+              ])
+                ActionChip(avatar: Icon(icon, size: 18), label: Text(label), onPressed: () => context.push('/diary?section=${label.toLowerCase()}')),
+            ]),
+          ),
+        ]),
         if (list.isEmpty)
           Empty(Icons.sticky_note_2_outlined, _archived ? 'No archived notes' : 'No notes here',
               'Keep ideas, lists and anything worth remembering.', action: 'Write a note', onAction: () => context.push('/note/new')),

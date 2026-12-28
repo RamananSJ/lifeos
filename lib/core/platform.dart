@@ -18,6 +18,13 @@ extension type _Browser(JSObject _) implements JSObject {
   external JSPromise<JSString> pickFile();
   external JSPromise<JSString> encrypt(String text, String password);
   external JSPromise<JSString> decrypt(String file, String password);
+  external JSPromise<JSBoolean> diaryUnlock(String passphrase, String sample);
+  external bool diaryOpen();
+  external void diaryLock();
+  external JSPromise<JSString> diaryEncrypt(String text);
+  external JSPromise<JSString> diaryDecrypt(String box);
+  external JSPromise<JSAny?> copy(String text);
+  external void openGPay();
 }
 
 /// Browser features, implemented in web/lifeos.js.
@@ -44,4 +51,15 @@ abstract final class Platform {
       (await _browser.encrypt(text, password).toDart).toDart;
   static Future<String> decrypt(String file, String password) async =>
       (await _browser.decrypt(file, password).toDart).toDart;
+
+  /// Opens the diary for this page. [sample] is any saved entry, or empty when starting a new diary.
+  static Future<bool> diaryUnlock(String passphrase, String sample) async =>
+      (await _browser.diaryUnlock(passphrase, sample).toDart).toDart;
+  static bool get diaryOpen => _browser.diaryOpen();
+  static void diaryLock() => _browser.diaryLock();
+  static Future<String> diaryEncrypt(String text) async => (await _browser.diaryEncrypt(text).toDart).toDart;
+  static Future<String> diaryDecrypt(String box) async => (await _browser.diaryDecrypt(box).toDart).toDart;
+
+  static Future<void> copy(String text) async => await _browser.copy(text).toDart;
+  static void openGPay() => _browser.openGPay();
 }

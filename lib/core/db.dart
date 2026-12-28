@@ -40,6 +40,47 @@ class Db {
   late final links = [for (final r in _live('links')) Rec(r)];
   late final categories = [for (final r in _live('categories')) Category(r)]..sort((a, b) => a.sort.compareTo(b.sort));
 
+  late final subscriptions = [for (final r in _live('subscriptions')) Subscription(r)]..sort((a, b) => a.name.compareTo(b.name));
+  late final outings = [for (final r in _live('outings')) Outing(r)]..sort((a, b) => b.on.compareTo(a.on));
+  late final dishes = [for (final r in _live('dishes')) Dish(r)]..sort((a, b) => a.name.compareTo(b.name));
+  late final meals = [for (final r in _live('meal_plans')) Meal(r)];
+  late final groceries = [for (final r in _live('grocery_items')) Rec(r)]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  late final diary = [for (final r in _live('diary')) Rec(r)]..sort((a, b) => b.text('on_date').compareTo(a.text('on_date')));
+  late final studyWeeks = [for (final r in _live('study_weeks')) StudyWeek(r)]..sort((a, b) => a.on.compareTo(b.on));
+  late final habits = [for (final r in _live('habits')) Habit(r)]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  late final books = [for (final r in _live('books')) Book(r)]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  late final Map<(String, String), Json> _logs = {
+    for (final r in _live('habit_logs')) (r['habit_id'] as String, r['on_date'] as String): r,
+  };
+
+  Json? habitLog(String habit, DateTime day) => _logs[(habit, isoDay(day))];
+  bool habitDone(Habit h, DateTime day) => (habitLog(h.id, day)?['amount'] as int? ?? 0) >= h.target;
+
+  /// Days in a row up to today. Today only counts once done, but does not break the streak before then.
+  int streak(Habit h, DateTime today) {
+    var day = habitDone(h, today) ? dateOnly(today) : addDays(today, -1), n = 0;
+    while (habitDone(h, day)) {
+      n++;
+      day = addDays(day, -1);
+    }
+    return n;
+  }
+
+  Category? moneyCategory(String name) =>
+      categories.where((c) => c.kind == 'money' && c.name.toLowerCase() == name.toLowerCase()).firstOrNull;
+
+  /// Still to pay in [month] for each category, counting only what will be spending.
+  Map<String?, int> dueIn(DateTime month) {
+    final out = <String?, int>{};
+    for (final c in commitments) {
+      final d = c.due;
+      if (c.isPay && c.countsSpending && d != null && d.year == month.year && d.month == month.month) {
+        out[c.categoryId] = (out[c.categoryId] ?? 0) + outstanding(c);
+      }
+    }
+    return out;
+  }
+
   /// Payments whose commitment is not in the trash.
   late final payments = [
     for (final r in _live('payments'))
